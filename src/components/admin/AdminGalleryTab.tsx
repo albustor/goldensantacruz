@@ -23,16 +23,75 @@ import {
   Layers,
   Filter,
   Eye,
-  FolderHeart
+  FolderHeart,
+  Share2
 } from "lucide-react";
 import { GalleryAlbum, GalleryPhoto, PlayerCategory } from "@/types";
 import { Store } from "@/lib/store";
 import CategorySelect from "@/components/common/CategorySelect";
 import CategoryManagerModal from "@/components/admin/CategoryManagerModal";
+import AlbumShareModal from "@/components/galeria/AlbumShareModal";
 
 interface Props {
   photos: GalleryPhoto[];
   onRefresh: () => void;
+}
+
+interface StagedAdminPhoto {
+  blob: Blob;
+  previewUrl: string;
+  name: string;
+}
+
+async function compressAdminImageFile(file: File): Promise<StagedAdminPhoto> {
+  const srcUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error(`No se pudo cargar ${file.name}`));
+      el.src = srcUrl;
+    });
+
+    const MAX = 1600;
+    let { width, height } = img;
+    if (width > MAX || height > MAX) {
+      if (width >= height) {
+        height = Math.round((height * MAX) / width);
+        width = MAX;
+      } else {
+        width = Math.round((width * MAX) / height);
+        height = MAX;
+      }
+    }
+
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      return { blob: file, previewUrl: URL.createObjectURL(file), name: file.name };
+    }
+    ctx.drawImage(img, 0, 0, width, height);
+
+    const webpBlob = await new Promise<Blob | null>((res) =>
+      canvas.toBlob((b) => res(b), "image/webp", 0.86)
+    );
+    const finalBlob =
+      webpBlob ||
+      (await new Promise<Blob | null>((res) =>
+        canvas.toBlob((b) => res(b), "image/jpeg", 0.88)
+      )) ||
+      file;
+
+    return {
+      blob: finalBlob,
+      previewUrl: URL.createObjectURL(finalBlob),
+      name: file.name,
+    };
+  } finally {
+    URL.revokeObjectURL(srcUrl);
+  }
 }
 
 export default function AdminGalleryTab({ photos, onRefresh }: Props) {
@@ -42,6 +101,8 @@ export default function AdminGalleryTab({ photos, onRefresh }: Props) {
   const [localPhotos, setLocalPhotos] = useState<GalleryPhoto[]>(photos || []);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncStatusMsg, setSyncStatusMsg] = useState<string | null>(null);
+  const [unsyncedCount, setUnsyncedCount] = useState(0);
+  const [isPushingUnsynced, setIsPushingUnsynced] = useState(false);
 
   // Estado de sincronización en vivo con el Árbol de Guanacaste (Curiol Studio)
   const [syncedArbolAlbumIds, setSyncedArbolAlbumIds] = useState<string[]>([]);
@@ -54,6 +115,8 @@ export default function AdminGalleryTab({ photos, onRefresh }: Props) {
   // Edit album state
   const [editingAlbum, setEditingAlbum] = useState<GalleryAlbum | null>(null);
   const [selectedArbolAlbum, setSelectedArbolAlbum] = useState<GalleryAlbum | null>(null);
+  const [shareAlbumTarget, setShareAlbumTarget] = useState<{ album: GalleryAlbum; count: number } | null>(null);
+  const [recentlyCreatedAlbum, setRecentlyCreatedAlbum] = useState<GalleryAlbum | null>(null);
   const [editAlbumForm, setEditAlbumForm] = useState({
     title: "",
     eventDate: "",
@@ -78,6 +141,8 @@ export default function AdminGalleryTab({ photos, onRefresh }: Props) {
   // Upload photo state (Admin / Curiol Studio)
   const [isUploadPhotoOpen, setIsUploadPhotoOpen] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
+  const [isCompressingBatch, setIsCompressingBatch] = useState(false);
+  const [uploadProgressMsg, setUploadProgressMsg] = useState<string | null>(null);
   const [uploadPhotoForm, setUploadPhotoForm] = useState({
     albumId: "",
     title: "",
@@ -85,7 +150,7 @@ export default function AdminGalleryTab({ photos, onRefresh }: Props) {
     uploaderName: "Curiol Studio Oficial",
     photoType: "pro_studio" as "pro_studio" | "community",
     caption: "",
-    previewUrls: [] as string[],
+    stagedPhotos: [] as StagedAdminPhoto[],
     priceDigital: 2500,
     pricePrint: 3500,
   });
@@ -100,6 +165,7 @@ export default function AdminGalleryTab({ photos, onRefresh }: Props) {
     loadAlbums();
     loadCategories();
     loadArbolStatus();
+    checkUnsyncedLocal();
     // Suscripción progresiva en tiempo real para sincronizar todas las fotos desde Supabase
     Store.loadGalleryPhotosProgressive((updatedList) => {
       setLocalPhotos(updatedList);
@@ -128,6 +194,37 @@ export default function AdminGalleryTab({ photos, onRefresh }: Props) {
     }
   };
 
+  const checkUnsyncedLocal = async () => {
+    try {
+      const pending = await Store.getUnsyncedLocalPhotos();
+      setUnsyncedCount(pending.length);
+    } catch {
+      setUnsyncedCount(0);
+    }
+  };
+
+  const handlePushPendingLocal = async () => {
+    if (isPushingUnsynced) return;
+    setIsPushingUnsynced(true);
+    setSyncStatusMsg("Subiendo fotografías pendientes a Supabase Storage...");
+    try {
+      const { syncedCount, errors } = await Store.syncLocalPhotosToSupabase();
+      await checkUnsyncedLocal();
+      onRefresh();
+      setSyncStatusMsg(
+        errors > 0
+          ? `Sincronizadas ${syncedCount} fotos (${errors} con error).`
+          : `¡${syncedCount} fotografías respaldadas en la nube!`
+      );
+      setTimeout(() => setSyncStatusMsg(null), 4000);
+    } catch {
+      setSyncStatusMsg("No se pudieron subir las fotografías pendientes.");
+      setTimeout(() => setSyncStatusMsg(null), 4000);
+    } finally {
+      setIsPushingUnsynced(false);
+    }
+  };
+
   const handleManualSync = async () => {
     setIsSyncing(true);
     setSyncStatusMsg("Sincronizando con base de datos en la nube...");
@@ -141,6 +238,7 @@ export default function AdminGalleryTab({ photos, onRefresh }: Props) {
         }
       });
       setLocalPhotos(updated);
+      await checkUnsyncedLocal();
       onRefresh();
       setSyncStatusMsg("¡Sincronización completada con éxito!");
       setTimeout(() => setSyncStatusMsg(null), 3000);
@@ -275,17 +373,19 @@ export default function AdminGalleryTab({ photos, onRefresh }: Props) {
     e.preventDefault();
     if (!newAlbumForm.title) return;
 
-    await Store.addAlbum({
+    const created = await Store.addAlbum({
       title: newAlbumForm.title,
       eventDate: newAlbumForm.eventDate,
       category: newAlbumForm.category,
       description: newAlbumForm.description,
       createdBy: newAlbumForm.albumType === "pro_studio" ? "Curiol Studio Oficial" : "Familias & Papás",
+      albumType: newAlbumForm.albumType,
       isOpenForUploads: true,
       isArbolHito: newAlbumForm.isArbolHito,
       arbolSlug: newAlbumForm.arbolSlug,
     });
 
+    setRecentlyCreatedAlbum(created);
     setIsAddAlbumOpen(false);
     setNewAlbumForm({
       title: "",
@@ -300,8 +400,26 @@ export default function AdminGalleryTab({ photos, onRefresh }: Props) {
     onRefresh();
   };
 
+  const revokeStagedPreviews = (items: StagedAdminPhoto[]) => {
+    items.forEach((item) => {
+      if (item.previewUrl.startsWith("blob:")) {
+        URL.revokeObjectURL(item.previewUrl);
+      }
+    });
+  };
+
+  const handleCloseUploadPhoto = () => {
+    if (isUploading || isCompressingBatch) return;
+    revokeStagedPreviews(uploadPhotoForm.stagedPhotos);
+    setUploadProgressMsg(null);
+    setUploadPhotoForm((prev) => ({ ...prev, stagedPhotos: [] }));
+    setIsUploadPhotoOpen(false);
+  };
+
   const handleOpenUploadPhoto = (albumId?: string, defaultType: "pro_studio" | "community" = "pro_studio") => {
+    revokeStagedPreviews(uploadPhotoForm.stagedPhotos);
     const targetAlbum = albums.find(a => a.id === albumId) || albums[0];
+    setUploadProgressMsg(null);
     setUploadPhotoForm({
       albumId: targetAlbum ? targetAlbum.id : "",
       title: targetAlbum ? `Fotografía Oficial • ${targetAlbum.title}` : "",
@@ -309,7 +427,7 @@ export default function AdminGalleryTab({ photos, onRefresh }: Props) {
       uploaderName: defaultType === "pro_studio" ? "Curiol Studio Oficial" : "Familias / Papás",
       photoType: defaultType,
       caption: "",
-      previewUrls: [],
+      stagedPhotos: [],
       priceDigital: 2500,
       pricePrint: 3500,
     });
@@ -318,28 +436,40 @@ export default function AdminGalleryTab({ photos, onRefresh }: Props) {
 
   const handleSavePhotoSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (uploadPhotoForm.previewUrls.length === 0) {
+    if (uploadPhotoForm.stagedPhotos.length === 0) {
       alert("Por favor selecciona una o más fotografías para subir.");
       return;
     }
-    if (isUploading) return;
+    if (isUploading || isCompressingBatch) return;
     setIsUploading(true);
+
+    const total = uploadPhotoForm.stagedPhotos.length;
+    let uploadedCount = 0;
 
     try {
       const targetAlbum = albums.find(a => a.id === uploadPhotoForm.albumId);
       const eventDate = targetAlbum ? targetAlbum.eventDate : new Date().toISOString().split("T")[0];
+      const albumId = uploadPhotoForm.albumId || "general";
 
-      for (let i = 0; i < uploadPhotoForm.previewUrls.length; i++) {
-        const url = uploadPhotoForm.previewUrls[i];
+      for (let i = 0; i < total; i++) {
+        const item = uploadPhotoForm.stagedPhotos[i];
+        setUploadProgressMsg(`Subiendo ${i + 1} de ${total} a Supabase Storage...`);
+
+        const publicUrl = await Store.uploadGalleryImageBlob(
+          item.blob,
+          albumId,
+          item.name || `foto_${i + 1}.webp`
+        );
+
         const baseTitle = uploadPhotoForm.title || (targetAlbum ? targetAlbum.title : "Foto Oficial");
-        const finalTitle = uploadPhotoForm.previewUrls.length > 1 ? `${baseTitle} #${i + 1}` : baseTitle;
+        const finalTitle = total > 1 ? `${baseTitle} #${i + 1}` : baseTitle;
 
         await Store.addGalleryPhoto({
           albumId: uploadPhotoForm.albumId,
           eventDate: eventDate,
           title: finalTitle,
           category: uploadPhotoForm.category as PlayerCategory,
-          photoUrl: url,
+          photoUrl: publicUrl,
           caption: uploadPhotoForm.caption,
           uploaderName: uploadPhotoForm.uploaderName || (uploadPhotoForm.photoType === "pro_studio" ? "Curiol Studio" : "Familia"),
           photoType: uploadPhotoForm.photoType,
@@ -348,15 +478,25 @@ export default function AdminGalleryTab({ photos, onRefresh }: Props) {
           priceDigital: uploadPhotoForm.photoType === "pro_studio" ? uploadPhotoForm.priceDigital : undefined,
           pricePrint: uploadPhotoForm.photoType === "pro_studio" ? uploadPhotoForm.pricePrint : undefined,
         });
+        uploadedCount++;
       }
 
+      revokeStagedPreviews(uploadPhotoForm.stagedPhotos);
+      setUploadPhotoForm((prev) => ({ ...prev, stagedPhotos: [] }));
       setIsUploadPhotoOpen(false);
+      await checkUnsyncedLocal();
       onRefresh();
-      alert(`¡${uploadPhotoForm.previewUrls.length} ${uploadPhotoForm.previewUrls.length === 1 ? 'fotografía subida' : 'fotografías subidas'} y publicadas con éxito en el álbum!`);
-    } catch (e) {
-      alert("Ocurrió un error al subir las fotos. Inténtalo de nuevo.");
+      alert(`¡${total} ${total === 1 ? 'fotografía subida' : 'fotografías subidas'} y publicadas con éxito en la nube!`);
+    } catch (err: any) {
+      await checkUnsyncedLocal();
+      alert(
+        uploadedCount > 0
+          ? `Se subieron ${uploadedCount} de ${total} fotos, pero ocurrió un error: ${err?.message || "intenta continuar con las restantes."}`
+          : `No se pudieron subir las fotografías: ${err?.message || "verifica la conexión e inténtalo de nuevo."}`
+      );
     } finally {
       setIsUploading(false);
+      setUploadProgressMsg(null);
     }
   };
 
@@ -411,18 +551,30 @@ export default function AdminGalleryTab({ photos, onRefresh }: Props) {
           </div>
         </div>
 
-        <button
-          onClick={handleManualSync}
-          disabled={isSyncing}
-          className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 shadow-sm transition-all ${
-            isSyncing 
-              ? "bg-dark-700 text-gray-400 cursor-not-allowed" 
-              : "bg-dark-700 hover:bg-dark-600 text-golden-400 border border-golden-500/40 hover:scale-105"
-          }`}
-        >
-          <span className={isSyncing ? "animate-spin" : ""}>↻</span>
-          <span>{isSyncing ? "Sincronizando..." : "Sincronizar Álbumes"}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {unsyncedCount > 0 && (
+            <button
+              onClick={handlePushPendingLocal}
+              disabled={isPushingUnsynced || isSyncing}
+              className="px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 shadow-sm transition-all bg-emerald-600 hover:bg-emerald-500 text-white disabled:opacity-60"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>{isPushingUnsynced ? "Subiendo..." : `Subir ${unsyncedCount} pendientes`}</span>
+            </button>
+          )}
+          <button
+            onClick={handleManualSync}
+            disabled={isSyncing}
+            className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 shadow-sm transition-all ${
+              isSyncing 
+                ? "bg-dark-700 text-gray-400 cursor-not-allowed" 
+                : "bg-dark-700 hover:bg-dark-600 text-golden-400 border border-golden-500/40 hover:scale-105"
+            }`}
+          >
+            <span className={isSyncing ? "animate-spin" : ""}>↻</span>
+            <span>{isSyncing ? "Sincronizando..." : "Sincronizar Álbumes"}</span>
+          </button>
+        </div>
       </div>
 
       {/* ⚠️ ALERTA OBLIGATORIA: ATLETAS SIN AUTORIZACIÓN FOTOGRÁFICA */}
@@ -498,6 +650,43 @@ export default function AdminGalleryTab({ photos, onRefresh }: Props) {
         </div>
       </div>
 
+      {/* BARRA DE ÁLBUM RECIÉN CREADO LISTO PARA COMPARTIR */}
+      {recentlyCreatedAlbum && (
+        <div className="p-4 sm:p-5 rounded-3xl bg-gradient-to-r from-emerald-950/80 via-dark-900 to-dark-900 border-2 border-emerald-500/60 shadow-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-2xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400 shrink-0">
+              <CheckCircle2 className="w-5 h-5" />
+            </div>
+            <div>
+              <span className="text-[10px] font-black uppercase text-emerald-400 tracking-wider block">
+                Álbum creado correctamente
+              </span>
+              <h4 className="text-sm font-black text-white">
+                {recentlyCreatedAlbum.title}
+              </h4>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShareAlbumTarget({ album: recentlyCreatedAlbum, count: 0 })}
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs uppercase tracking-wider flex items-center gap-1.5 shadow-md"
+            >
+              <Share2 className="w-4 h-4" />
+              <span>Compartir álbum creado</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setRecentlyCreatedAlbum(null)}
+              className="min-h-[44px] min-w-[44px] rounded-xl bg-dark-800 hover:bg-dark-700 text-gray-400 hover:text-white flex items-center justify-center border border-gray-700"
+              aria-label="Ocultar aviso"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* 1. LÍNEA 1: ÁLBUM COLECTIVO DE LAS FAMILIAS (FOTOS INICIALES DE PAPÁS) */}
       <div className="p-6 rounded-3xl bg-dark-800/95 border-2 border-amber-500/40 space-y-4 shadow-xl">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-gray-700/80 pb-3">
@@ -565,6 +754,16 @@ export default function AdminGalleryTab({ photos, onRefresh }: Props) {
                       title="Editar título, fecha y categoría"
                     >
                       <Edit3 className="w-3.5 h-3.5" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setShareAlbumTarget({ album, count })}
+                      className="px-2.5 py-1.5 rounded-lg bg-dark-800 hover:bg-dark-700 text-golden-300 font-bold text-xs flex items-center gap-1 border border-golden-500/40"
+                      title="Compartir enlace directo del álbum"
+                    >
+                      <Share2 className="w-3.5 h-3.5 text-golden-400" />
+                      <span>Compartir</span>
                     </button>
 
                     <button
@@ -694,6 +893,16 @@ export default function AdminGalleryTab({ photos, onRefresh }: Props) {
                       title="Editar título, fecha y categoría"
                     >
                       <Edit3 className="w-3.5 h-3.5" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setShareAlbumTarget({ album, count })}
+                      className="px-2.5 py-1.5 rounded-lg bg-dark-800 hover:bg-dark-700 text-golden-300 font-bold text-xs flex items-center gap-1 border border-golden-500/40"
+                      title="Compartir enlace directo del álbum"
+                    >
+                      <Share2 className="w-3.5 h-3.5 text-golden-400" />
+                      <span>Compartir</span>
                     </button>
 
                     <button
@@ -1085,8 +1294,9 @@ export default function AdminGalleryTab({ photos, onRefresh }: Props) {
         <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto animate-fadeIn">
           <div className="w-full max-w-lg bg-dark-900 border-2 border-golden-500/50 rounded-3xl p-6 sm:p-8 space-y-4 shadow-2xl relative my-8">
             <button
-              onClick={() => setIsUploadPhotoOpen(false)}
-              className="absolute top-4 right-4 p-2 rounded-full bg-dark-800 text-gray-400 hover:text-white"
+              onClick={handleCloseUploadPhoto}
+              disabled={isUploading || isCompressingBatch}
+              className="absolute top-4 right-4 p-2 rounded-full bg-dark-800 text-gray-400 hover:text-white disabled:opacity-50"
             >
               <X className="w-5 h-5" />
             </button>
@@ -1110,9 +1320,9 @@ export default function AdminGalleryTab({ photos, onRefresh }: Props) {
               <div>
                 <label className="block font-bold text-gray-300 uppercase mb-1 flex items-center justify-between">
                   <span>Fotografías * (Puedes seleccionar todas de una vez)</span>
-                  {uploadPhotoForm.previewUrls.length > 0 && (
+                  {uploadPhotoForm.stagedPhotos.length > 0 && (
                     <span className="text-golden-400 font-black">
-                      📸 {uploadPhotoForm.previewUrls.length} {uploadPhotoForm.previewUrls.length === 1 ? 'foto lista' : 'fotos listas'}
+                      📸 {uploadPhotoForm.stagedPhotos.length} {uploadPhotoForm.stagedPhotos.length === 1 ? 'foto lista' : 'fotos listas'}
                     </span>
                   )}
                 </label>
@@ -1121,60 +1331,42 @@ export default function AdminGalleryTab({ photos, onRefresh }: Props) {
                     type="file"
                     multiple
                     accept="image/*"
+                    disabled={isUploading || isCompressingBatch}
                     onChange={async (e) => {
                       const files = e.target.files;
                       if (files && files.length > 0) {
                         const fileArray = Array.from(files);
-                        const compressPromises = fileArray.map((file) => {
-                          return new Promise<string>((resolve) => {
-                            const reader = new FileReader();
-                            reader.onloadend = () => {
-                              const base64 = reader.result as string;
-                              const img = new Image();
-                              img.onload = () => {
-                                const MAX = 1200;
-                                let { width, height } = img;
-                                if (width > MAX || height > MAX) {
-                                  if (width >= height) {
-                                    height = Math.round((height * MAX) / width);
-                                    width = MAX;
-                                  } else {
-                                    width = Math.round((width * MAX) / height);
-                                    height = MAX;
-                                  }
-                                }
-                                const canvas = document.createElement("canvas");
-                                canvas.width = width;
-                                canvas.height = height;
-                                const ctx = canvas.getContext("2d");
-                                if (!ctx) return resolve(base64);
-                                ctx.drawImage(img, 0, 0, width, height);
-                                let out = canvas.toDataURL("image/webp", 0.85);
-                                if (!out.startsWith("data:image/webp")) {
-                                  out = canvas.toDataURL("image/jpeg", 0.85);
-                                }
-                                resolve(out);
-                              };
-                              img.onerror = () => resolve(base64);
-                              img.src = base64;
-                            };
-                            reader.readAsDataURL(file);
-                          });
-                        });
-
-                        const results = await Promise.all(compressPromises);
-                        setUploadPhotoForm((prev) => ({ ...prev, previewUrls: [...prev.previewUrls, ...results] }));
+                        setIsCompressingBatch(true);
+                        const batch: StagedAdminPhoto[] = [];
+                        try {
+                          for (let idx = 0; idx < fileArray.length; idx++) {
+                            setUploadProgressMsg(`Optimizando a WebP (${idx + 1}/${fileArray.length})...`);
+                            const item = await compressAdminImageFile(fileArray[idx]);
+                            batch.push(item);
+                          }
+                          setUploadPhotoForm((prev) => ({
+                            ...prev,
+                            stagedPhotos: [...prev.stagedPhotos, ...batch],
+                          }));
+                        } catch (err: any) {
+                          revokeStagedPreviews(batch);
+                          alert(err?.message || "No se pudo procesar una de las fotografías.");
+                        } finally {
+                          setIsCompressingBatch(false);
+                          setUploadProgressMsg(null);
+                          e.target.value = "";
+                        }
                       }
                     }}
                     className="hidden"
                   />
-                  {uploadPhotoForm.previewUrls.length > 0 ? (
+                  {uploadPhotoForm.stagedPhotos.length > 0 ? (
                     <div className="w-full space-y-2">
                       <div className="grid grid-cols-4 gap-2 max-h-48 overflow-y-auto p-1">
-                        {uploadPhotoForm.previewUrls.map((url, idx) => (
+                        {uploadPhotoForm.stagedPhotos.map((item, idx) => (
                           <div key={idx} className="relative aspect-square rounded-xl overflow-hidden border border-golden-500/40 bg-dark-900">
                             <img
-                              src={url}
+                              src={item.previewUrl}
                               alt={`Foto ${idx + 1}`}
                               className="w-full h-full object-cover"
                             />
@@ -1185,7 +1377,7 @@ export default function AdminGalleryTab({ photos, onRefresh }: Props) {
                         ))}
                       </div>
                       <div className="text-center text-emerald-400 font-bold text-[11px] pt-1">
-                        ✓ {uploadPhotoForm.previewUrls.length} {uploadPhotoForm.previewUrls.length === 1 ? 'fotografía cargada' : 'fotografías cargadas'} (Toca para añadir más)
+                        ✓ {uploadPhotoForm.stagedPhotos.length} {uploadPhotoForm.stagedPhotos.length === 1 ? 'fotografía optimizada en WebP' : 'fotografías optimizadas en WebP'} (Toca para añadir más)
                       </div>
                     </div>
                   ) : (
@@ -1194,7 +1386,7 @@ export default function AdminGalleryTab({ photos, onRefresh }: Props) {
                       <span className="font-bold text-white text-xs text-center">
                         Selecciona una o varias fotos en alta resolución
                       </span>
-                      <span className="text-[10px] text-gray-400">JPG, PNG o WEBP (Carga por lote simultáneo)</span>
+                      <span className="text-[10px] text-gray-400">JPG, PNG o WEBP (Optimización secuencial segura)</span>
                     </>
                   )}
                 </label>
@@ -1280,21 +1472,28 @@ export default function AdminGalleryTab({ photos, onRefresh }: Props) {
                 />
               </div>
 
+              {uploadProgressMsg && (
+                <div className="px-3 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[11px] font-bold">
+                  {uploadProgressMsg}
+                </div>
+              )}
+
               <div className="flex justify-end gap-2 pt-2 border-t border-gray-800">
                 <button
                   type="button"
-                  onClick={() => setIsUploadPhotoOpen(false)}
-                  className="px-4 py-2.5 rounded-xl bg-dark-800 text-gray-300 font-bold"
+                  onClick={handleCloseUploadPhoto}
+                  disabled={isUploading || isCompressingBatch}
+                  className="px-4 py-2.5 rounded-xl bg-dark-800 text-gray-300 font-bold disabled:opacity-50"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  disabled={isUploading}
-                  className={`px-6 py-2.5 rounded-xl text-dark-900 font-black uppercase shadow-lg flex items-center gap-1.5 ${isUploading ? 'bg-golden-500/50 cursor-not-allowed' : 'bg-golden-500 hover:bg-golden-400'}`}
+                  disabled={isUploading || isCompressingBatch}
+                  className={`px-6 py-2.5 rounded-xl text-dark-900 font-black uppercase shadow-lg flex items-center gap-1.5 ${(isUploading || isCompressingBatch) ? 'bg-golden-500/50 cursor-not-allowed' : 'bg-golden-500 hover:bg-golden-400'}`}
                 >
                   <Upload className={`w-4 h-4 ${isUploading ? 'animate-bounce' : ''}`} />
-                  <span>{isUploading ? 'Publicando...' : 'Publicar en Álbum'}</span>
+                  <span>{isUploading ? 'Publicando...' : isCompressingBatch ? 'Optimizando...' : 'Publicar en Álbum'}</span>
                 </button>
               </div>
             </form>
@@ -1454,6 +1653,12 @@ export default function AdminGalleryTab({ photos, onRefresh }: Props) {
           </div>
         </div>
       )}
+
+      <AlbumShareModal
+        album={shareAlbumTarget?.album || null}
+        photoCount={shareAlbumTarget?.count}
+        onClose={() => setShareAlbumTarget(null)}
+      />
     </div>
   );
 }

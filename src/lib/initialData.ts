@@ -876,6 +876,19 @@ export const INITIAL_PAYMENTS: PaymentRecord[] = [
 // CARTELERA OFICIAL DE PARTIDOS
 export const INITIAL_MATCHES: Match[] = [
   {
+    id: "mtc-tempisque-cbcb-2026-11-28",
+    category: "Intercantonal",
+    opponent: "Colegio Bilingüe Ciudad Blanca | CBCB",
+    matchDate: "2026-11-28",
+    matchTime: "10:00 AM",
+    location: "Parque Tempisque",
+    locationUrl: "https://maps.google.com/?q=Parque+Tempisque+Guanacaste",
+    isHome: false,
+    homeAway: "visita",
+    status: "finished",
+    summary: "Partido en Parque Tempisque · Golden Sport Academy Santa Cruz vs. Colegio Bilingüe Ciudad Blanca (CBCB).",
+  },
+  {
     id: "mtc-lapaz-2026-11-07",
     category: "Mini-Básquet Formativo",
     opponent: "La Paz Community School Tempisque",
@@ -890,8 +903,8 @@ export const INITIAL_MATCHES: Match[] = [
     opponentScore: 0,
     scoreGolden: 0,
     scoreOpponent: 0,
-    status: "live",
-    summary: "La Paz Community School Tempisque vs. Golden Sport Academy Santa Cruz (Visita) • Transmisión y Fotografía en Vivo.",
+    status: "finished",
+    summary: "La Paz Community School Tempisque vs. Golden Sport Academy Santa Cruz (Visita).",
   },
   {
     id: "mtc-lib-2",
@@ -969,6 +982,29 @@ export const INITIAL_MATCHES: Match[] = [
 
 export const INITIAL_ALBUMS: GalleryAlbum[] = [
   // 1. OFICIALES CURIOL PRO
+  {
+    id: "alb-parque-tempisque-cbcb-2026",
+    title: "Partido en Parque Tempisque · Golden Santa Cruz vs. Colegio Bilingüe Ciudad Blanca | CBCB",
+    eventDate: "2026-11-28",
+    category: "Intercantonal",
+    description: "Cobertura fotográfica oficial del partido en Parque Tempisque entre Golden Sport Academy Santa Cruz y Colegio Bilingüe Ciudad Blanca (CBCB).",
+    coverPhotoUrl: "https://xmvrmgwoyjmclkadeukj.supabase.co/storage/v1/object/public/gallery/alb-parque-tempisque-cbcb-2026/02_CBCB_AJB07391.webp",
+    createdBy: "Curiol Studio Oficial",
+    albumType: "pro_studio",
+    isLocked: false,
+    isOpenForUploads: true,
+  },
+  {
+    id: "alb-estadio-lleno-2026",
+    title: "Estadio Lleno · La Paz Cabo Velas 2026",
+    eventDate: "2026-11-14",
+    category: "Intercantonal",
+    coverPhotoUrl: "https://xmvrmgwoyjmclkadeukj.supabase.co/storage/v1/object/public/gallery/alb-estadio-lleno-2026/01_AJB06123.webp",
+    createdBy: "Curiol Studio Oficial",
+    albumType: "pro_studio",
+    isLocked: false,
+    isOpenForUploads: true,
+  },
   {
     id: "alb-1790721881901",
     title: "Entrega de balones por parte de FECOBA",
@@ -1119,8 +1155,8 @@ export const INITIAL_AUDIO_NOTES: AudioNote[] = [
 
 export const INITIAL_LIVE_STREAM_CONFIG: LiveStreamConfig = {
   id: "live-session-main",
-  isLive: true,
-  broadcastMode: "video_and_scoreboard",
+  isLive: false,
+  broadcastMode: "scoreboard_only",
   scoreboardVisible: true,
   sponsorsVisible: true,
   title: "La Paz Community School Tempisque vs. Golden Sport Academy Santa Cruz",

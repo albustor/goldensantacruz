@@ -32,7 +32,6 @@ export default function Navbar() {
 
   const navLinks: NavLinkItem[] = [
     { name: "Inicio", href: "/" },
-    { name: "En Vivo", href: "/en-vivo", isLiveLink: true, isPaused: false },
     { name: "Información", href: "/informacion" },
     { name: "Calendario", href: "/calendario" },
     { name: "Fotografías", href: "/galeria" },
@@ -43,9 +42,9 @@ export default function Navbar() {
     if (link.isLiveLink && link.isPaused) {
       return (
         <span className="inline-flex items-center justify-center gap-1.5 uppercase tracking-wider font-bold">
-          <span>En Vivo</span>
+          <span>Cámara IA</span>
           <span className="px-1.5 py-0.5 rounded-md bg-dark-800 text-[9px] font-black text-amber-400/90 border border-amber-500/30 uppercase leading-none">
-            Pausa
+            Pronto
           </span>
         </span>
       );

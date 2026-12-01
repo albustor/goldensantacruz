@@ -33,6 +33,7 @@ import PhotoUploadModal from "@/components/galeria/PhotoUploadModal";
 import PhotoLightboxModal from "@/components/galeria/PhotoLightboxModal";
 import PhotoPurchaseModal from "@/components/galeria/PhotoPurchaseModal";
 import SouvenirStoreBanner from "@/components/galeria/SouvenirStoreBanner";
+import AlbumShareModal from "@/components/galeria/AlbumShareModal";
 
 function formatFullDate(dateStr: string): string {
   if (!dateStr) return "Fecha";
@@ -183,46 +184,17 @@ function GaleriaContent() {
     }, 250);
   };
 
-  const handleShareAlbum = async (album: GalleryAlbum, e?: React.MouseEvent) => {
+  const handleShareAlbum = (album: GalleryAlbum, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
-    const currentOrigin = typeof window !== "undefined" ? window.location.origin : "https://goldensportacademy.vercel.app";
-    const albumUrl = `${currentOrigin}/galeria?album=${album.id}&tab=${album.albumType || activeTab}`;
-    const shareTitle = `📸 Álbum: ${album.title} • Golden Sport Academy Santa Cruz`;
-    const shareText = `🏀 ¡Mira todas las fotografías del álbum "${album.title}" (${formatFullDate(album.eventDate)}) de Golden Sport Academy Santa Cruz! Ver álbum completo aquí:`;
-
-    if (typeof navigator !== "undefined" && navigator.share) {
-      try {
-        await navigator.share({
-          title: shareTitle,
-          text: shareText,
-          url: albumUrl,
-        });
-        showToast("✅ ¡Enlace del álbum compartido!");
-        return;
-      } catch (err: any) {
-        if (err?.name === "AbortError") return;
-      }
-    }
-
-    // Fallback 1: Copiar enlace al portapapeles
-    try {
-      if (typeof navigator !== "undefined" && navigator.clipboard) {
-        await navigator.clipboard.writeText(`${shareText} ${albumUrl}`);
-        showToast("📋 ¡Enlace del álbum copiado al portapapeles!");
-        return;
-      }
-    } catch (clipErr) {}
-
-    // Fallback 2: Abrir WhatsApp con mensaje directo
-    const whatsappUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(`${shareText} ${albumUrl}`)}`;
-    window.open(whatsappUrl, "_blank");
-    showToast("📲 ¡Abriendo WhatsApp para compartir álbum!");
+    const count = photos.filter((p) => p.albumId === album.id).length;
+    setShareAlbumModal({ album, count });
   };
 
   // Modales
   const [isUploadOpen, setIsUploadOpen] = useState(false);
   const [selectedPhotoForView, setSelectedPhotoForView] = useState<GalleryPhoto | null>(null);
   const [selectedPhotoForPurchase, setSelectedPhotoForPurchase] = useState<GalleryPhoto | null>(null);
+  const [shareAlbumModal, setShareAlbumModal] = useState<{ album: GalleryAlbum; count: number } | null>(null);
 
   // Soporte de Deep-Link directo desde el Árbol de Guanacaste
   useEffect(() => {
@@ -420,8 +392,15 @@ function GaleriaContent() {
               const photoCount = albumPics.length;
 
               const isTodayAlbum = album.isOpenForUploads;
+              const explicitCover =
+                album.coverPhotoUrl &&
+                !album.coverPhotoUrl.includes("Fotos_Equipo") &&
+                album.coverPhotoUrl.startsWith("http")
+                  ? album.coverPhotoUrl
+                  : null;
               const dynamicCover = albumPics.find((p) => Boolean(p.photoUrl) && !p.photoUrl.includes("Fotos_Equipo"))?.photoUrl;
               const coverPhoto =
+                explicitCover ||
                 dynamicCover ||
                 (album.coverPhotoUrl && !album.coverPhotoUrl.includes("Fotos_Equipo")
                   ? album.coverPhotoUrl
@@ -847,6 +826,12 @@ function GaleriaContent() {
           onClose={() => setSelectedPhotoForPurchase(null)}
         />
       )}
+
+      <AlbumShareModal
+        album={shareAlbumModal?.album || null}
+        photoCount={shareAlbumModal?.count}
+        onClose={() => setShareAlbumModal(null)}
+      />
     </div>
   );
 }

@@ -48,8 +48,8 @@ export interface DirectivaAudioNote {
 const STORAGE_KEYS = {
   PLAYERS: 'golden_players_v7',
   PAYMENTS: 'golden_payments_v7',
-  MATCHES: 'golden_matches_v8',
-  ALBUMS: 'golden_albums_v13',
+  MATCHES: 'golden_matches_v9',
+  ALBUMS: 'golden_albums_v14',
   GALLERY: 'golden_gallery_v8',
   SPONSORS: 'golden_sponsors_v5',
   SETTINGS: 'golden_settings_v5',
@@ -281,10 +281,12 @@ export const Store = {
     // 1. Registrar álbumes base iniciales
     INITIAL_ALBUMS.forEach(a => albumMap.set(a.id, { ...a }));
 
-    // 2. Sobreponer modificaciones locales únicamente de álbumes reconocidos
+    // 2. Sobreponer modificaciones locales y conservar álbumes personalizados creados en el dispositivo
     cleaned.forEach(a => {
       if (albumMap.has(a.id)) {
         albumMap.set(a.id, { ...albumMap.get(a.id)!, ...a });
+      } else if (a.id && a.title) {
+        albumMap.set(a.id, { ...a });
       }
     });
 
@@ -361,7 +363,11 @@ export const Store = {
           .replace(/\s*•\s*$/, '')
           .trim();
 
-        if (albId === 'alb-1790721881901') {
+        if (albId === 'alb-parque-tempisque-cbcb-2026') {
+          cleanTitle = 'Partido en Parque Tempisque · Golden Santa Cruz vs. Colegio Bilingüe Ciudad Blanca | CBCB';
+        } else if (albId === 'alb-estadio-lleno-2026') {
+          cleanTitle = 'Estadio Lleno · La Paz Cabo Velas 2026';
+        } else if (albId === 'alb-1790721881901') {
           cleanTitle = 'Entrega de balones por parte de FECOBA';
         } else if (albId === 'alb-1789690146392') {
           cleanTitle = 'Visita de Julio "Yiyo" • Evento Especial';
@@ -634,6 +640,55 @@ export const Store = {
     }
   },
 
+  async uploadGalleryImageBlob(
+    fileOrBlob: Blob,
+    albumId: string,
+    filenameHint = 'foto.webp'
+  ): Promise<string> {
+    if (typeof window !== 'undefined') {
+      const formData = new FormData();
+      formData.append('file', fileOrBlob, filenameHint);
+      formData.append('albumId', albumId || 'general');
+      formData.append('filenameHint', filenameHint);
+
+      try {
+        const res = await fetch('/api/gallery/upload', {
+          method: 'POST',
+          body: formData,
+        });
+        const data = await res.json().catch(() => null);
+        if (res.ok && data?.publicUrl) {
+          return data.publicUrl as string;
+        }
+        if (res.status >= 400 && res.status < 500 && data?.error) {
+          throw new Error(data.error);
+        }
+      } catch (apiErr: any) {
+        if (!isSupabaseConfigured || !supabase) {
+          throw new Error(apiErr?.message || 'No se pudo subir la fotografía al servidor.');
+        }
+      }
+    }
+
+    if (!isSupabaseConfigured || !supabase) {
+      throw new Error('Supabase Storage no está configurado.');
+    }
+
+    const safeAlbum = (albumId || 'general').replace(/[^a-zA-Z0-9._-]/g, '_');
+    const safeHint = (filenameHint || 'foto.webp').replace(/[^a-zA-Z0-9._-]/g, '_');
+    const path = `${safeAlbum}/${Date.now()}_${Math.random().toString(36).slice(2, 7)}_${safeHint}`;
+    const { error } = await supabase.storage.from('gallery').upload(path, fileOrBlob, {
+      contentType: fileOrBlob.type || 'image/webp',
+      cacheControl: '31536000',
+      upsert: false,
+    });
+    if (error) {
+      throw new Error(error.message || 'No se pudo subir la imagen a Supabase Storage.');
+    }
+    const { data } = supabase.storage.from('gallery').getPublicUrl(path);
+    return data.publicUrl;
+  },
+
   async syncLocalPhotosToSupabase(): Promise<{ syncedCount: number; errors: number }> {
     if (!isSupabaseConfigured || !supabase) {
       return { syncedCount: 0, errors: 0 };
@@ -643,20 +698,32 @@ export const Store = {
     const { data: cloudRows } = await supabase.from('gallery_photos').select('id');
     const cloudIds = new Set((cloudRows || []).map((r: any) => r.id));
 
-    // Filtrar fotos que estén en este teléfono y falten en Supabase
+    // Filtrar fotos que estén en este dispositivo y falten en Supabase
     const toUpload = localPhotos.filter(p => !cloudIds.has(p.id) && !p.id.startsWith('pht-uni-'));
     let syncedCount = 0;
     let errors = 0;
+    const updatedLocal = [...localPhotos];
 
     for (const p of toUpload) {
       try {
+        let finalPhotoUrl = p.photoUrl;
+        if (finalPhotoUrl && finalPhotoUrl.startsWith('data:image')) {
+          const blobRes = await fetch(finalPhotoUrl);
+          const blob = await blobRes.blob();
+          finalPhotoUrl = await this.uploadGalleryImageBlob(blob, p.albumId || 'alb-1', `${p.id}.webp`);
+          const idx = updatedLocal.findIndex(item => item.id === p.id);
+          if (idx >= 0) {
+            updatedLocal[idx] = { ...updatedLocal[idx], photoUrl: finalPhotoUrl };
+          }
+        }
+
         const { error } = await supabase.from('gallery_photos').insert([{
           id: p.id,
           album_id: p.albumId || 'alb-1',
           event_date: p.eventDate || new Date().toISOString().split('T')[0],
           title: p.title || 'Foto de la Jornada',
           category: p.category || 'General',
-          photo_url: p.photoUrl,
+          photo_url: finalPhotoUrl,
           caption: p.caption || '',
           uploader_name: p.uploaderName || 'Papá Golden',
           uploader_role: p.uploaderRole || 'padre',
@@ -675,6 +742,10 @@ export const Store = {
       }
     }
 
+    if (syncedCount > 0) {
+      await saveGalleryPhotosToDB(updatedLocal);
+    }
+
     return { syncedCount, errors };
   },
 
@@ -686,33 +757,34 @@ export const Store = {
       createdAt: new Date().toISOString(),
       watermarkTag: photo.watermarkTag || "Curiol Studio Santa Cruz",
     };
-    
+
     // Guardar inmediatamente en IndexedDB local
     await addGalleryPhotoToDB(newPhoto);
 
-    // Sincronizar en la nube si Supabase está activo
+    // Sincronizar en la nube si Supabase está activo (verificando error real)
     if (isSupabaseConfigured && supabase) {
-      try {
-        await supabase.from('gallery_photos').insert([{
-          id: newPhoto.id,
-          album_id: newPhoto.albumId,
-          event_date: newPhoto.eventDate,
-          title: newPhoto.title,
-          category: newPhoto.category,
-          photo_url: newPhoto.photoUrl,
-          caption: newPhoto.caption,
-          uploader_name: newPhoto.uploaderName,
-          uploader_role: newPhoto.uploaderRole,
-          photo_type: newPhoto.photoType,
-          is_approved: newPhoto.isApproved,
-          likes_count: newPhoto.likesCount,
-          watermark_tag: newPhoto.watermarkTag,
-          price_digital: newPhoto.priceDigital,
-          price_print: newPhoto.pricePrint,
-          created_at: newPhoto.createdAt,
-        }]);
-      } catch (err) {
-        console.warn('[Store] No se pudo sincronizar la foto con Supabase en la nube:', err);
+      const { error } = await supabase.from('gallery_photos').insert([{
+        id: newPhoto.id,
+        album_id: newPhoto.albumId,
+        event_date: newPhoto.eventDate,
+        title: newPhoto.title,
+        category: newPhoto.category,
+        photo_url: newPhoto.photoUrl,
+        caption: newPhoto.caption,
+        uploader_name: newPhoto.uploaderName,
+        uploader_role: newPhoto.uploaderRole,
+        photo_type: newPhoto.photoType,
+        is_approved: newPhoto.isApproved,
+        likes_count: newPhoto.likesCount,
+        watermark_tag: newPhoto.watermarkTag,
+        price_digital: newPhoto.priceDigital,
+        price_print: newPhoto.pricePrint,
+        created_at: newPhoto.createdAt,
+      }]);
+
+      if (error) {
+        console.error('[Store] Error al registrar la foto en Supabase:', error);
+        throw new Error(error.message || 'No se pudo guardar el registro de la fotografía en la nube.');
       }
     }
 

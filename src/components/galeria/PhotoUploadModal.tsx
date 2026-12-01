@@ -13,81 +13,79 @@ interface Props {
 }
 
 interface ProcessedPhoto {
-  webpUrl: string;   // para guardar en el álbum
-  jpgUrl: string;    // para descarga del usuario
+  webpBlob: Blob;
+  webpUrl: string;   // ObjectURL para previsualizar en el modal sin saturar memoria
+  jpgBlob: Blob;
   originalName: string;
 }
 
 /**
- * Comprime una imagen a WebP (para guardar) y JPG (para descargar).
- * Máximo 1000px en cualquier dimensión, calidad 0.78.
+ * Comprime una imagen a WebP (para subir a Supabase Storage) y JPG (para descarga del usuario).
+ * Máximo 1200px en cualquier dimensión, calidad WebP 0.82.
  */
 async function compressFile(file: File): Promise<ProcessedPhoto> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error(`No se pudo leer ${file.name}`));
-    reader.onload = () => {
-      const base64 = reader.result as string;
-      const img = new window.Image();
-      img.onerror = () => {
-        resolve({
-          webpUrl: base64,
-          jpgUrl: base64,
-          originalName: file.name,
-        });
-      };
-      img.onload = () => {
-        const MAX = 1000;
-        let { width, height } = img;
-        if (width > MAX || height > MAX) {
-          if (width >= height) {
-            height = Math.round((height * MAX) / width);
-            width = MAX;
-          } else {
-            width = Math.round((width * MAX) / height);
-            height = MAX;
-          }
-        }
-        const canvas = document.createElement("canvas");
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) {
-          return resolve({
-            webpUrl: base64,
-            jpgUrl: base64,
-            originalName: file.name,
-          });
-        }
-        ctx.drawImage(img, 0, 0, width, height);
+  const srcUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new window.Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error(`No se pudo procesar ${file.name}`));
+      el.src = srcUrl;
+    });
 
-        // WebP para almacenamiento ultra-eficiente
-        let webpUrl = canvas.toDataURL("image/webp", 0.78);
-        if (!webpUrl.startsWith("data:image/webp")) {
-          webpUrl = canvas.toDataURL("image/jpeg", 0.80);
-        }
-        // JPG para descarga de alta fidelidad
-        const jpgUrl = canvas.toDataURL("image/jpeg", 0.85);
-
-        resolve({
-          webpUrl,
-          jpgUrl,
-          originalName: file.name,
-        });
+    const MAX = 1200;
+    let { width, height } = img;
+    if (width > MAX || height > MAX) {
+      if (width >= height) {
+        height = Math.round((height * MAX) / width);
+        width = MAX;
+      } else {
+        width = Math.round((width * MAX) / height);
+        height = MAX;
+      }
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      return {
+        webpBlob: file,
+        webpUrl: URL.createObjectURL(file),
+        jpgBlob: file,
+        originalName: file.name,
       };
-      img.src = base64;
+    }
+    ctx.drawImage(img, 0, 0, width, height);
+
+    const webpBlob =
+      (await new Promise<Blob | null>((res) => canvas.toBlob((b) => res(b), "image/webp", 0.82))) ||
+      (await new Promise<Blob | null>((res) => canvas.toBlob((b) => res(b), "image/jpeg", 0.84))) ||
+      file;
+    const jpgBlob =
+      (await new Promise<Blob | null>((res) => canvas.toBlob((b) => res(b), "image/jpeg", 0.88))) ||
+      file;
+
+    return {
+      webpBlob,
+      webpUrl: URL.createObjectURL(webpBlob),
+      jpgBlob,
+      originalName: file.name,
     };
-    reader.readAsDataURL(file);
-  });
+  } finally {
+    URL.revokeObjectURL(srcUrl);
+  }
 }
 
-function downloadBase64(base64: string, filename: string) {
+function downloadBlobFile(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
-  a.href = base64;
+  a.href = url;
   a.download = filename;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export default function PhotoUploadModal({ isOpen, onClose, onSuccess, targetAlbum }: Props) {
@@ -102,7 +100,10 @@ export default function PhotoUploadModal({ isOpen, onClose, onSuccess, targetAlb
   useEffect(() => {
     if (isOpen) {
       setUploaderName("");
-      setPhotos([]);
+      setPhotos((prev) => {
+        prev.forEach((p) => URL.revokeObjectURL(p.webpUrl));
+        return [];
+      });
       setIsSubmitting(false);
       setIsProcessing(false);
       setUploadProgress(0);
@@ -139,7 +140,13 @@ export default function PhotoUploadModal({ isOpen, onClose, onSuccess, targetAlb
   };
 
   const removePhoto = (index: number) => {
-    setPhotos((prev) => prev.filter((_, i) => i !== index));
+    setPhotos((prev) => {
+      const target = prev[index];
+      if (target?.webpUrl.startsWith("blob:")) {
+        URL.revokeObjectURL(target.webpUrl);
+      }
+      return prev.filter((_, i) => i !== index);
+    });
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -183,12 +190,17 @@ export default function PhotoUploadModal({ isOpen, onClose, onSuccess, targetAlb
       let saved = 0;
       for (let i = 0; i < photos.length; i++) {
         const p = photos[i];
+        const publicUrl = await Store.uploadGalleryImageBlob(
+          p.webpBlob,
+          albumId || "comunidad",
+          p.originalName || `comunidad_${i + 1}.webp`
+        );
         await Store.addGalleryPhoto({
           albumId,
           eventDate: effectiveEventDate,
           title: `Foto de ${uploaderName.trim()} #${i + 1}`,
           category: effectiveCategory,
-          photoUrl: p.webpUrl,
+          photoUrl: publicUrl,
           caption: "",
           uploaderName: uploaderName.trim(),
           isApproved: true,
@@ -199,14 +211,14 @@ export default function PhotoUploadModal({ isOpen, onClose, onSuccess, targetAlb
         setUploadProgress(Math.round((saved / photos.length) * 100));
       }
 
-      setSuccessMsg(`¡${saved} ${saved === 1 ? 'foto guardada' : 'fotos guardadas'} con éxito!`);
+      setSuccessMsg(`¡${saved} ${saved === 1 ? 'foto guardada' : 'fotos guardadas'} con éxito en la nube!`);
       setTimeout(() => {
         onSuccess();
       }, 500);
     } catch (err: any) {
       console.error("Error al guardar fotos:", err);
       setErrorMsg(
-        "No se pudieron guardar las fotos. Por favor intenta de nuevo."
+        err?.message || "No se pudieron guardar las fotos. Por favor intenta de nuevo."
       );
     } finally {
       setIsSubmitting(false);
@@ -310,7 +322,7 @@ export default function PhotoUploadModal({ isOpen, onClose, onSuccess, targetAlb
                         onClick={(ev) => {
                           ev.stopPropagation();
                           const name = p.originalName.replace(/\.[^.]+$/, "") || `foto_${idx + 1}`;
-                          downloadBase64(p.jpgUrl, `${name}_golden.jpg`);
+                          downloadBlobFile(p.jpgBlob, `${name}_golden.jpg`);
                         }}
                         title="Descargar copia JPG"
                         className="absolute bottom-1 right-1 bg-golden-500 hover:bg-golden-400 text-dark-950 rounded-lg p-1 shadow-md transition-transform hover:scale-110"

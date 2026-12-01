@@ -21,6 +21,19 @@ import { Match } from "@/types";
 import { Store } from "@/lib/store";
 import { generateMatchAnnouncementWhatsApp } from "@/lib/whatsapp";
 
+function formatMatchDate(dateStr: string): string {
+  if (!dateStr) return "Fecha por definir";
+  const parts = dateStr.split("-");
+  if (parts.length !== 3) return dateStr;
+  const day = parseInt(parts[2], 10);
+  const monthNames = [
+    "enero", "febrero", "marzo", "abril", "mayo", "junio",
+    "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre",
+  ];
+  const monthIdx = parseInt(parts[1], 10) - 1;
+  return `${day} de ${monthNames[monthIdx] || parts[1]}, ${parts[0]}`;
+}
+
 export default function CalendarioPage() {
   const [matches, setMatches] = useState<Match[]>([]);
   const [categories, setCategories] = useState<string[]>(["Todas"]);
@@ -287,10 +300,18 @@ export default function CalendarioPage() {
           <p className="text-sm">Cargando cartelera oficial...</p>
         </div>
       ) : filteredMatches.length === 0 ? (
-        <div className="py-16 text-center bg-dark-900 rounded-3xl border border-gray-800 space-y-3">
-          <CalendarIcon className="w-12 h-12 text-gray-600 mx-auto" />
-          <h3 className="text-lg font-bold text-white">No hay partidos para este filtro</h3>
-          <p className="text-xs text-gray-400">Intente seleccionando otra categoría o estado.</p>
+        <div className="py-16 px-4 text-center bg-dark-900 rounded-3xl border border-gray-800 space-y-3">
+          <CalendarIcon className="w-12 h-12 text-golden-400/70 mx-auto" />
+          <h3 className="text-lg font-bold text-white">
+            {selectedStatus === "upcoming"
+              ? "Próximos partidos por confirmar"
+              : "No hay partidos para este filtro"}
+          </h3>
+          <p className="text-xs text-gray-400 max-w-md mx-auto">
+            {selectedStatus === "upcoming"
+              ? "Los próximos encuentros oficiales se agregarán posteriormente en cuanto se definan las fechas y sedes."
+              : "Intente seleccionando otra categoría o estado."}
+          </p>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -298,11 +319,22 @@ export default function CalendarioPage() {
             const isSantaCruzMatch = 
               match.summary?.includes("Santa Cruz") || 
               match.opponent?.includes("Santa Cruz") ||
+              match.id === "mtc-tempisque-cbcb-2026-11-28" ||
+              match.id === "mtc-lapaz-2026-11-07" ||
               match.id === "mtc-lib-1" ||
               match.id === "mtc-lib-5" ||
               match.id === "mtc-lib-6" ||
               match.id === "mtc-lib-7";
             const finished = isMatchFinished(match);
+            const isLegacyLibMatch = [
+              "mtc-lib-1",
+              "mtc-lib-2",
+              "mtc-lib-3",
+              "mtc-lib-4",
+              "mtc-lib-5",
+              "mtc-lib-6",
+              "mtc-lib-7",
+            ].includes(match.id);
 
             return (
               <div
@@ -337,10 +369,17 @@ export default function CalendarioPage() {
                 {/* Match Title / VS con Nombre Completo: Golden Sport Academy Santa Cruz */}
                 <div className="space-y-2 py-2">
                   <div className="text-xs text-golden-400 font-bold uppercase">
-                    5 de Septiembre, 2026
+                    {formatMatchDate(match.matchDate)}
                   </div>
                   
                   <div className="text-base font-black text-white">
+                    {!isLegacyLibMatch && (
+                      <div className="space-y-1">
+                        <div className="text-white text-lg">Golden Sport Academy Santa Cruz ⭐</div>
+                        <div className="text-xs text-gray-400 font-bold">vs</div>
+                        <div className="text-golden-400">{match.opponent}</div>
+                      </div>
+                    )}
                     {match.id === "mtc-lib-1" && (
                       <div className="space-y-1">
                         <div className="text-golden-400">Golden Sport Academy Liberia</div>
