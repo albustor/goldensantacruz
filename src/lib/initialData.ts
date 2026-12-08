@@ -987,7 +987,7 @@ export const INITIAL_ALBUMS: GalleryAlbum[] = [
     title: "Jornada Intercantonal en Nicoya · Golden Santa Cruz vs. Nicoya",
     eventDate: "2026-12-05",
     category: "Intercantonal",
-    description: "Cobertura fotográfica oficial completa en Nicoya: acción en cancha, planos detalle y diseños editoriales de Golden Sport Academy Santa Cruz.",
+    description: "Cobertura fotográfica oficial del encuentro intercantonal en Nicoya. Equipos participantes: Golden Sport Academy Santa Cruz y Academia de Baloncesto Nicoya.",
     coverPhotoUrl: "https://xmvrmgwoyjmclkadeukj.supabase.co/storage/v1/object/public/gallery/alb-nicoya-golden-2026/001_03_AJB01176_4x3_sRGB.webp",
     createdBy: "Curiol Studio Oficial",
     albumType: "pro_studio",
