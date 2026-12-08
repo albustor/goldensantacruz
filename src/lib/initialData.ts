@@ -984,10 +984,10 @@ export const INITIAL_ALBUMS: GalleryAlbum[] = [
   // 1. OFICIALES CURIOL PRO
   {
     id: "alb-nicoya-golden-2026",
-    title: "Jornada Intercantonal en Nicoya · Golden Santa Cruz vs. Nicoya",
+    title: "Día Deportivo Infantil y Juvenil en Nicoya · Golden Santa Cruz, Golden Liberia y Nicoya",
     eventDate: "2026-12-05",
     category: "Intercantonal",
-    description: "Cobertura fotográfica oficial del encuentro intercantonal en Nicoya. Equipos participantes: Golden Sport Academy Santa Cruz y Academia de Baloncesto Nicoya.",
+    description: "Cobertura fotográfica oficial del día deportivo de baloncesto infantil y juvenil con sede anfitriona en Nicoya. Equipos participantes: Nicoya (anfitrión), Golden Sport Academy Santa Cruz y Golden Sport Academy Liberia.",
     coverPhotoUrl: "https://xmvrmgwoyjmclkadeukj.supabase.co/storage/v1/object/public/gallery/alb-nicoya-golden-2026/001_03_AJB01176_4x3_sRGB.webp",
     createdBy: "Curiol Studio Oficial",
     albumType: "pro_studio",
