@@ -983,6 +983,18 @@ export const INITIAL_MATCHES: Match[] = [
 export const INITIAL_ALBUMS: GalleryAlbum[] = [
   // 1. OFICIALES CURIOL PRO
   {
+    id: "alb-nicoya-golden-2026",
+    title: "Jornada Intercantonal en Nicoya · Golden Santa Cruz vs. Nicoya",
+    eventDate: "2026-12-05",
+    category: "Intercantonal",
+    description: "Cobertura fotográfica oficial completa en Nicoya: acción en cancha, planos detalle y diseños editoriales de Golden Sport Academy Santa Cruz.",
+    coverPhotoUrl: "https://xmvrmgwoyjmclkadeukj.supabase.co/storage/v1/object/public/gallery/alb-nicoya-golden-2026/001_03_AJB01176_4x3_sRGB.webp",
+    createdBy: "Curiol Studio Oficial",
+    albumType: "pro_studio",
+    isLocked: false,
+    isOpenForUploads: true,
+  },
+  {
     id: "alb-parque-tempisque-cbcb-2026",
     title: "Partido en Parque Tempisque · Golden Santa Cruz vs. Colegio Bilingüe Ciudad Blanca | CBCB",
     eventDate: "2026-11-28",

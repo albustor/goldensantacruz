@@ -363,7 +363,9 @@ export const Store = {
           .replace(/\s*•\s*$/, '')
           .trim();
 
-        if (albId === 'alb-parque-tempisque-cbcb-2026') {
+        if (albId === 'alb-nicoya-golden-2026') {
+          cleanTitle = 'Jornada Intercantonal en Nicoya · Golden Santa Cruz vs. Nicoya';
+        } else if (albId === 'alb-parque-tempisque-cbcb-2026') {
           cleanTitle = 'Partido en Parque Tempisque · Golden Santa Cruz vs. Colegio Bilingüe Ciudad Blanca | CBCB';
         } else if (albId === 'alb-estadio-lleno-2026') {
           cleanTitle = 'Estadio Lleno · La Paz Cabo Velas 2026';
